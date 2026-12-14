@@ -1,2 +1,9 @@
-# Immigration-Watch-Digest
-n8n workflow that monitors official immigration sources (IRCC, USCIS, Federal Register) every weekday, uses an LLM to triage new items, and emails a digest flagging EB-5, EB-2, EB-2 NIW and E-2 changes.
+# Exported workflow
+
+`immigration-watch.json` is the n8n workflow export. Personal details have been removed:
+
+- the Gmail **To** address is set to `you@example.com`; change it to your own
+- credential IDs are removed, so after importing, select your own **OpenAI** and **Gmail** credentials on the relevant nodes
+- the workflow is set to inactive; publish it after setup
+
+n8n exports never include API keys or passwords.

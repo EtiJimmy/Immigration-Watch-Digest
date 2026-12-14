@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "relevant": { "type": "boolean" },
+    "priority": { "type": "boolean" },
+    "cluster": { "type": "string", "enum": ["North America", "Europe"] },
+    "country": { "type": "string" },
+    "programmes": { "type": "array", "items": { "type": "string" } },
+    "change_type": {
+      "type": "string",
+      "enum": ["law or regulation", "fees or thresholds", "procedure or processing", "programme launch or closure", "guidance or clarification", "not a change"]
+    },
+    "summary": { "type": "string" },
+    "effective_date": { "type": "string" },
+    "update_flag": { "type": "string", "enum": ["Likely", "Possible", "No"] },
+    "update_reason": { "type": "string" }
+  },
+  "required": ["relevant", "priority", "cluster", "country", "programmes", "change_type", "summary", "effective_date", "update_flag", "update_reason"]
+}

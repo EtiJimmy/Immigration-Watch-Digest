@@ -1,0 +1,476 @@
+{
+  "name": "Daily Immigration Watch",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "44162295-297c-46fc-b608-e3e5e22dc172",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -432,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  'https://api.io.canada.ca/io-server/gc/news/en/v2?dept=departmentofcitizenshipandimmigration&sort=publishedDate&orderBy=desc&publishedDate%3E=2021-07-23&pick=50&format=atom&atomtitle=Immigration,%20Refugees%20and%20Citizenship%20Canada',\n  'https://www.uscis.gov/news/rss-feed/59144',\n  'https://www.federalregister.gov/api/v1/documents.rss?conditions[agencies][]=u-s-citizenship-and-immigration-services',\n].map(url => ({ json: { url } }));"
+      },
+      "id": "4058962e-0c0f-467c-89f8-6f5f08904507",
+      "name": "Feed list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {}
+      },
+      "id": "ce858836-d708-4daf-b51e-a4dba4526aa8",
+      "name": "RSS Read",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        -112,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const sources = [\n  { match: 'uscis.gov',           name: 'USCIS',            country: 'USA',    cluster: 'North America' },\n  { match: 'federalregister.gov', name: 'Federal Register', country: 'USA',    cluster: 'North America' },\n  { match: 'canada.ca',           name: 'IRCC',             country: 'Canada', cluster: 'North America' },\n  { match: 'inclusion.gob.es',    name: 'Spain Migration Ministry', country: 'Spain', cluster: 'Europe' },\n  { match: 'boe.es',              name: 'BOE',              country: 'Spain',  cluster: 'Europe' },\n  { match: 'mimit.gov.it',        name: 'Investor Visa for Italy', country: 'Italy', cluster: 'Europe' },\n  { match: 'interno.gov.it',      name: 'Italy Interior Ministry', country: 'Italy', cluster: 'Europe' },\n];\n\nreturn $input.all()\n  .filter(({ json }) => json.link)\n  .map(({ json }) => {\n    const m = String(json.link).match(/^https?:\\/\\/([^\\/?#]+)/i);\n    const host = m ? m[1].toLowerCase() : '';\n    const s = sources.find(s => host.endsWith(s.match))\n      || { name: host || 'Unknown', country: 'Unknown', cluster: 'Unknown' };\n    const text = json.contentSnippet || json.summary || json.content || json.description || '';\n    return { json: {\n      source_name: s.name,\n      country: s.country,\n      cluster_hint: s.cluster,\n      title: json.title,\n      link: json.link,\n      published: json.isoDate || json.pubDate || '',\n      snippet: String(text).replace(/<[^>]+>/g, ' ').slice(0, 1500),\n    }};\n  });"
+      },
+      "id": "2d1a9fbf-8a8d-4062-bc38-68067e37197e",
+      "name": "Normalise",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "compare": "selectedFields",
+        "fieldsToCompare": "link",
+        "options": {}
+      },
+      "id": "f903c383-bad5-46f2-9951-0f7b25e2356f",
+      "name": "Dedupe within run",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "dedupeValue": "={{ $json.link }}",
+        "options": {}
+      },
+      "id": "fa929d13-40e6-484f-8448-e4b3b3fd3730",
+      "name": "Seen before?",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [
+        416,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "569ca75c-41ac-4708-b3bb-6c500739ab39",
+              "leftValue": "={{ $json.link }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6a81edab-c593-46c7-8648-b70dba69d931",
+      "name": "Anything new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        576,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You monitor official immigration sources for an SEO content strategist. Your job is only to flag changes worth checking, not to give legal analysis.\n\nItem:\nSource: {{ $json.source_name }}\nCountry: {{ $json.country }}\nDefault cluster: {{ $json.cluster_hint }}\nTitle: {{ $json.title }}\nPublished: {{ $json.published }}\nText: {{ $json.snippet }}\nLink: {{ $json.link }}\n\nTop-priority programmes (flag these clearly):\n- EB-5 Immigrant Investor visa (including regional centres, investment amounts, TEAs, Forms I-526/I-526E/I-829, visa availability)\n- EB-2 visa (advanced degree / exceptional ability, including PERM-based EB-2 and visa availability)\n- EB-2 NIW (National Interest Waiver, including Form I-140 self-petitions and NIW policy guidance)\n- E-2 Treaty Investor visa\n\nOther programmes to watch:\n- Canada: residency and citizenship routes (including citizenship by descent)\n- Spain: residence and investor routes\n- Italy: Investor Visa for Italy and residence routes\n\nRules:\n1. Use ONLY the text above. Do not add facts, figures, dates or thresholds that are not in it. If something is unclear, write \"not stated\".\n2. relevant = true only if the item could affect eligibility, investment amounts, fees, processing, application steps, or the existence of a visa, residency or citizenship route. Enforcement stories, fraud cases, events, staff news and routine paperwork notices = false.\n3. summary: 2–3 plain-English sentences: what changed, who it affects, and when (if stated).\n4. cluster: \"North America\" for USA and Canada; \"Europe\" for Spain and Italy.\n5. programmes: list the specific programmes affected (e.g. \"EB-5\", \"E-2\", \"Express Entry\", \"Canadian citizenship\", \"Investor Visa for Italy\"). Use \"General immigration\" if none is specific.\n6. update_flag: \"Likely\" if it changes a requirement, amount, fee, deadline or programme status; \"Possible\" if it is guidance or a clarification that may affect articles; \"No\" otherwise.\n7. update_reason: one sentence on why an article might need updating, or \"not applicable\".\n8. effective_date: the date the change takes effect if stated, otherwise \"not stated\".\n9. Quote any number exactly as written in the source.\n10. Return ONLY the JSON object, with these fields at the top level: relevant, cluster, country, programmes, change_type, summary, effective_date, update_flag, update_reason, priority. Do not wrap it in an \"output\" key and do not add code fences or any text before or after it.\n11. priority = true if the item directly affects EB-5, EB-2, EB-2 NIW or E-2; otherwise false. A general USCIS item (e.g. fees or forms for all applicants) counts as priority only if it explicitly names one of these. In programmes, use these exact labels where they apply: \"EB-5\", \"EB-2\", \"EB-2 NIW\", \"E-2\".",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "id": "7b15f927-1bf1-4ca2-876c-46cb8b1cf77d",
+      "name": "summarize",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        480,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-5.4-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-5.4-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "d0e5f699-2d14-462d-9bdf-d62e27e03132",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        400,
+        336
+      ],
+      "credentials": {
+        "openAiApi": {
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\"priority\": { \"type\": \"boolean\" },\n    \"relevant\": { \"type\": \"boolean\" },\n    \"cluster\": { \"type\": \"string\", \"enum\": [\"North America\", \"Europe\"] },\n    \"country\": { \"type\": \"string\" },\n    \"programmes\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n    \"change_type\": { \"type\": \"string\", \"enum\": [\"law or regulation\", \"fees or thresholds\", \"procedure or processing\", \"programme launch or closure\", \"guidance or clarification\", \"not a change\"] },\n    \"summary\": { \"type\": \"string\" },\n    \"effective_date\": { \"type\": \"string\" },\n    \"update_flag\": { \"type\": \"string\", \"enum\": [\"Likely\", \"Possible\", \"No\"] },\n    \"update_reason\": { \"type\": \"string\" }\n  },\n  \"required\": [\"relevant\", \"cluster\", \"country\", \"programmes\", \"change_type\", \"summary\", \"effective_date\", \"priority\",\"update_flag\", \"update_reason\"]\n}",
+        "autoFix": true
+      },
+      "id": "f56c4171-051f-4c68-9275-c3d168b898d0",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        640,
+        336
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Which node holds the original items (title, link, source).\n// Must match that node's name exactly.\nconst SOURCE_NODE = 'Anything new?';\n\nreturn $input.all().map((item, i) => {\n  const original = $(SOURCE_NODE).itemMatching(i).json;  // the matching original item\n  return { json: { ...original, ...item.json.output } };   // original fields + AI fields in one item\n});"
+      },
+      "id": "2e86273c-25cd-4695-9628-d89db617e325",
+      "name": "Combine the original item and merge into one",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "75ca94bb-36d2-4ecc-b551-a5b08cab1e24",
+              "leftValue": "={{ $json.relevant }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "abcec976-6504-40cb-92e8-1087dc635f39",
+      "name": "Keep only relevant updates",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1088,
+        128
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep only real items (drops the empty placeholder that passes through on quiet days)\nconst items = $input.all().map(i => i.json).filter(i => i.link);\n\nconst today = new Date().toLocaleDateString('en-GB', {\n  timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short'\n});\n\n// New items were found, but the AI marked none of them as relevant\nif (!items.length) {\n  return [{ json: {\n    subject: `Immigration watch ${today}: new items, none relevant`,\n    html: `<h2>Immigration watch · ${today}</h2>\n<p>New items were found on your sources, but none affected your priority programmes.</p>`\n  }}];\n}\n\nconst order = ['North America', 'Europe'];\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst flagged = items.filter(i => i.update_flag !== 'No').length;\nconst priorityCount = items.filter(i => i.priority === true).length;\n\nlet html = `<h2>Immigration watch · ${today}</h2>\n<p>${items.length} new item(s) · ${priorityCount} priority (EB-5, EB-2, EB-2 NIW, E-2) · ${flagged} may affect articles.<br>\n<i>AI summaries are for triage only. Check the original source before editing any article.</i></p>`;\n\nfor (const c of order) {\n  const group = items\n    .filter(i => i.cluster === c)\n    .sort((a, b) => (b.priority === true) - (a.priority === true)); // priority items first\n  if (!group.length) continue;\n  html += `<h3>${c} (${group.length})</h3>`;\n  for (const i of group) {\n    const star = i.priority === true ? '⭐ Priority · ' : '';\n    const badge = i.update_flag === 'Likely' ? '🔴 Update likely · '\n                : i.update_flag === 'Possible' ? '🟠 Check · ' : '';\n    html += `<p><b>${esc(i.title)}</b><br>\n<small>${star}${badge}${esc(i.source_name)} · ${esc(i.country)} · ${esc((i.programmes || []).join(', '))}</small><br>\n${esc(i.summary)}<br>\n${i.update_flag !== 'No' ? `<i>Why: ${esc(i.update_reason)}</i><br>` : ''}\n<a href=\"${esc(i.link)}\">Open original source</a></p>`;\n  }\n}\n\n// Safety net: anything with an unexpected cluster still gets shown\nconst other = items.filter(i => !order.includes(i.cluster));\nif (other.length) {\n  html += `<h3>Other (${other.length})</h3>`;\n  for (const i of other) {\n    html += `<p><b>${esc(i.title)}</b><br>${esc(i.summary)}<br><a href=\"${esc(i.link)}\">Open original source</a></p>`;\n  }\n}\n\nreturn [{ json: {\n  subject: `Immigration watch ${today}: ${priorityCount} priority, ${items.length} new, ${flagged} flagged`,\n  html\n}}];"
+      },
+      "id": "f1cbc0d8-2214-4b5c-b425-9d0de26d910e",
+      "name": "Build Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "97e7a717-6661-47da-8911-40a4f8cf73ab",
+      "name": "Send Digest",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1520,
+        128
+      ],
+      "webhookId": "fc0e2fd7-e474-4c3e-9e97-9f7714dd2aa9",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "you@example.com",
+        "subject": "Immigration watch: no new items today",
+        "message": "No new updates on related clusters today",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        944,
+        -32
+      ],
+      "id": "4749ece5-d2bd-4a10-b217-47c35a1ba8f0",
+      "name": "No news",
+      "webhookId": "594307fe-dbed-4121-96d9-6ad4718ad9bf",
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Feed list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed list": {
+      "main": [
+        [
+          {
+            "node": "RSS Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Read": {
+      "main": [
+        [
+          {
+            "node": "Normalise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise": {
+      "main": [
+        [
+          {
+            "node": "Dedupe within run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe within run": {
+      "main": [
+        [
+          {
+            "node": "Seen before?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen before?": {
+      "main": [
+        [
+          {
+            "node": "Anything new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything new?": {
+      "main": [
+        [
+          {
+            "node": "summarize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No news",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "summarize": {
+      "main": [
+        [
+          {
+            "node": "Combine the original item and merge into one",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "summarize",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Structured Output Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "summarize",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine the original item and merge into one": {
+      "main": [
+        [
+          {
+            "node": "Keep only relevant updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only relevant updates": {
+      "main": [
+        [
+          {
+            "node": "Build Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email": {
+      "main": [
+        [
+          {
+            "node": "Send Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
